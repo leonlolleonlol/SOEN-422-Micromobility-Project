@@ -70,7 +70,7 @@ def build_hazards():
             "has_camera": has_camera,
             "corroborated": len(rides) >= RIDES_NEEDED and has_lidar and has_camera,
             "evidence": sorted({r["evidence"] for r in reports}),
-            "last_seen": max(r["timestamp"] for r in reports),
+            "last_seen": max((r["timestamp"] for r in reports if r["timestamp"]), default=None),
         })
     return hazards
 
