@@ -49,8 +49,8 @@ def distance_m(lat1, lon1, lat2, lon2):
     a = math.sin(dp/2)**2 + math.cos(p1)*math.cos(p2)*math.sin(dl/2)**2
     return 2 * R * math.asin(math.sqrt(a))
 
-# group reports into potholes
-def build_hazards():
+# group reports that are close together (each group = one pothole)
+def group_reports():
     with db() as conn:
         rows = conn.execute(
             "SELECT * FROM reports WHERE gps_fix = 1 ORDER BY timestamp"
@@ -63,9 +63,12 @@ def build_hazards():
                 break
         else:
             groups.append({"lat": r["lat"], "lon": r["lon"], "reports": [r]})
+    return groups
 
+# turn the groups into potholes for the map and the board
+def build_hazards():
     hazards = []
-    for i, g in enumerate(groups, start=1):
+    for i, g in enumerate(group_reports(), start=1):
         reports = g["reports"]
         rides = {r["ride_id"] for r in reports}
         has_lidar = any(r["evidence"] in ("range", "lidar", "both") for r in reports)
@@ -125,6 +128,37 @@ def get_hazards():
     if lat is not None and lon is not None:
         return jsonify(nearby_hazards(lat, lon))
     return jsonify(build_hazards())
+
+# ---------- admin: deleting potholes ----------
+
+ADMIN_KEY = os.environ.get("ADMIN_KEY")
+
+def is_admin():
+    return ADMIN_KEY and request.headers.get("X-Admin-Key") == ADMIN_KEY
+
+# delete one pothole (all its reports) by its number on the map
+@app.delete("/hazards/<int:hazard_id>")
+def delete_hazard(hazard_id):
+    if not is_admin():
+        return jsonify({"error": "wrong or missing admin key"}), 403
+    groups = group_reports()
+    if hazard_id < 1 or hazard_id > len(groups):
+        return jsonify({"error": "no pothole with that number"}), 404
+    ids = [r["event_id"] for r in groups[hazard_id - 1]["reports"]]
+    with db() as conn:
+        for event_id in ids:
+            conn.execute(f"DELETE FROM reports WHERE event_id = {P}", (event_id,))
+    return jsonify({"deleted_pothole": hazard_id, "deleted_reports": len(ids)})
+
+# delete everything
+@app.delete("/reports")
+def delete_all():
+    if not is_admin():
+        return jsonify({"error": "wrong or missing admin key"}), 403
+    with db() as conn:
+        cur = conn.execute("DELETE FROM reports")
+        deleted = cur.rowcount
+    return jsonify({"deleted_reports": deleted})
 
 # the map page
 @app.get("/")
