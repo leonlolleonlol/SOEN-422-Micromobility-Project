@@ -68,8 +68,8 @@ static bool   curGpsOk = false;
 static volatile int  nearestHazardM = -1;   // -1 = no confirmed pothole nearby
 static volatile bool timeSynced = false;
 
-const char* WIFI_NAME = "Viktor’s iPhone";
-const char* WIFI_PASSWORD = "m760gn0shhqed";
+const char* WIFI_NAME = "Leon";//Viktor's iPhone";
+const char* WIFI_PASSWORD = "limikeli";//m760gn0shhqed
 
 // ------------------------------------------------------------ helpers ------------------------------------------------------------
 // distance in meters between two GPS points (haversine)
