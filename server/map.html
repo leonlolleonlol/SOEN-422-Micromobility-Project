@@ -46,7 +46,7 @@ async function refresh() {
           radius: 10, color: color, fillColor: color, fillOpacity: 0.7
         })
         .bindPopup(
-          `<b>${h.corroborated ? "Confirmed pothole" : "Possible pothole"}</b><br>` +
+          `<b>${h.corroborated ? "Confirmed pothole" : "Possible pothole"} #${h.hazard_id}</b><br>` +
           `LiDAR: ${h.has_lidar ? "yes" : "no"} | Camera: ${h.has_camera ? "yes" : "no"}<br>` +
           `Rides: ${h.ride_count} | Reports: ${h.report_count}<br>` +
           `Last seen: ${h.last_seen}`
@@ -69,4 +69,3 @@ setInterval(refresh, 2000);
 </script>
 </body>
 </html>
-
