@@ -54,6 +54,7 @@ The TTGO firmware separates sensor acquisition, event processing and communicati
 | --- | --- | --- |
 | 2 TTGO ESP32 boards | Sensing gateway and rider interface | Course kits |
 | 1 ESP32-CAM | Local image capture and candidate detection | Lab extras; approval required |
+| 1 Rasperry Pi 4 model B | For processing the AI vision detection for potholes | Lab extras; approval required |
 | 1 TFMINI LiDAR | Road-distance measurements | Lab extras |
 | 1 NEO-7M GPS receiver | Coordinates, time and fix quality | Team supplied |
 | 1 buzzer and TTGO displays | Audible warnings and operating status | Kits or lab; verify displays |
