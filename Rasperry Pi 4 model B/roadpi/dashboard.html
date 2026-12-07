@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RoadPi · Pothole detector</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,"Segoe UI",sans-serif;background:#121919;color:#f0f4ef}
+*{box-sizing:border-box}body{max-width:1100px;margin:0 auto;padding:clamp(14px,4vw,42px)}
+header,.panelhead,.control{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+header{margin-bottom:24px;flex-wrap:wrap}h1{font-size:clamp(24px,4vw,36px);letter-spacing:-.04em;margin:0}h2{font-size:16px;margin:0}
+small,dt,label{color:#bac8bf}#connection{display:flex;align-items:center;gap:8px;font-size:14px}
+#connection:before{content:"";width:10px;height:10px;border-radius:50%;background:#d7ae59}
+#connection.online:before{background:#80d8af}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(235px,.39fr);gap:18px}
+section{background:#1b2422;border:1px solid #37453f;border-radius:12px;overflow:hidden;align-self:start}
+.panelhead,aside section{padding:16px}aside{display:grid;gap:14px}
+.frame{background:#0c1110;position:relative;display:grid;place-items:center;min-height:190px}
+canvas{width:100%;height:auto;display:block}
+#waiting{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:#f5f4e9;background:rgba(11,16,15,.68)}
+#waiting[hidden]{display:none}
+#summary{margin:0;padding:13px 16px;color:#d6e0d7;min-height:44px;font-size:14px}
+dl{margin:10px 0 0}dl div{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid #33423a;font-size:14px}dd{margin:0;font-variant-numeric:tabular-nums}
+label{font-size:14px}input{width:100%;accent-color:#88d8ad;margin:14px 0}
+output{font-variant-numeric:tabular-nums}
+button{background:#2c3c34;color:#e4f5e8;border:1px solid #556b5b;border-radius:6px;padding:8px 11px;cursor:pointer;font:inherit;font-size:13px}button:focus-visible,input:focus-visible{outline:2px solid #d8f4bc}button:disabled{opacity:.48;cursor:default}
+#error{font-size:13px;color:#ffd49c;overflow-wrap:anywhere;margin:10px 0 0}#error:empty{display:none}
+@media(max-width:700px){main{grid-template-columns:1fr}body{padding:14px}header{margin-bottom:14px}}
+</style>
+</head><body>
+<header><h1>RoadPi <small style="font-size:.53em;letter-spacing:0">Pothole detector</small></h1><span id="connection" role="status">Connecting to Pi</span></header>
+<main>
+<section><div class="panelhead"><h2>Camera view</h2><button id="save" disabled>Save JPG</button></div>
+<div class="frame"><canvas id="camera" width="480" height="320" aria-label="Last inspected road image with red pothole boxes"></canvas><div id="waiting">Waiting for camera</div></div>
+<p id="summary" role="status">Waiting for the first inspection.</p></section>
+<aside><section><h2>Live measurements</h2><dl>
+<div><dt>Camera input</dt><dd id="input">—</dd></div>
+<div><dt>Detector</dt><dd id="detector">—</dd></div>
+<div><dt>Displayed</dt><dd id="display">—</dd></div>
+<div><dt>Model time</dt><dd id="infer">—</dd></div>
+<div><dt>Pi receipt to result</dt><dd id="delay">—</dd></div>
+<div><dt>Frames inspected</dt><dd id="count">0</dd></div>
+</dl><button id="measure" disabled>Measure 30 seconds</button>
+<p id="measured" role="status" hidden></p><p id="error"></p></section>
+<section><div class="control"><label for="score">Minimum score</label><output id="value" for="score">—</output></div>
+<input id="score" type="range" min="1" max="99" disabled>
+<button id="reset" disabled>Use tested score</button>
+<dl><div><dt>Model profile</dt><dd id="profile">—</dd></div></dl></section></aside>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const canvas = el('camera'), ctx = canvas.getContext('2d'), sleep = ms => new Promise(r => setTimeout(r, ms));
+let lastId = -1, drawn = [], start = performance.now(), defaultScore = 0, adjusting = false, updating = false;
+function paintWaiting(text) { el('waiting').textContent = text; el('waiting').hidden = false; el('save').disabled = true; }
+async function view() {
+  try {
+    const response = await fetch('/frame.jpg?after=' + lastId, {cache:'no-store'});
+    if (response.status === 200) {
+      const next = Number(response.headers.get('X-Result-Id'));
+      const data = await response.blob();
+      let bmp, url;
+      if (typeof createImageBitmap === 'function') {
+        bmp = await createImageBitmap(data);
+      } else {
+        bmp = new Image(); url=URL.createObjectURL(data);
+        try { await new Promise((ok,fail)=>{bmp.onload=ok; bmp.onerror=fail; bmp.src=url;}); }
+        catch(err) { URL.revokeObjectURL(url); throw err; }
+      }
+      if (canvas.width !== bmp.width || canvas.height !== bmp.height) { canvas.width = bmp.width; canvas.height = bmp.height; }
+      ctx.drawImage(bmp,0,0); if (bmp.close) bmp.close(); if (url) URL.revokeObjectURL(url); lastId = next;
+      el('waiting').hidden = true; el('save').disabled = false; drawn.push(performance.now());
+    } else if (response.status !== 204) { await sleep(500); }
+  } catch { await sleep(500); }
+  setTimeout(view, 0);
+}
+let trial=null;
+async function refresh() {
+  try {
+    const response = await fetch('/api/status', {cache:'no-store'});
+    if (!response.ok) throw Error('Server unavailable');
+    const s = await response.json(), now = performance.now();
+    drawn = drawn.filter(t => t > now-5000);
+    el('connection').textContent = s.camera; el('connection').classList.toggle('online', s.fresh);
+    el('input').textContent = s.input_fps.toFixed(1)+' FPS'; el('detector').textContent = s.detector_fps.toFixed(1)+' FPS';
+    el('display').textContent = (drawn.length/Math.max(.1,Math.min(5,(now-start)/1000))).toFixed(1)+' FPS';
+    el('count').textContent = s.inspected; el('profile').textContent = s.profile;
+    el('infer').textContent = s.inference_ms==null?'—':s.inference_ms.toFixed(1)+' ms';
+    el('delay').textContent = s.receipt_to_result_ms==null?'—':s.receipt_to_result_ms.toFixed(1)+' ms';
+    el('error').textContent = s.detail; defaultScore = s.validated_threshold;
+    el('measure').disabled = Boolean(trial) || !s.fresh;
+    if (trial) {
+      const duration = s.uptime_s-trial.uptime_s;
+      if (s.boot_id !== trial.boot_id) {
+        el('measured').textContent = 'Pi restarted. Start a new measurement.'; trial=null;
+      } else if (duration >= 30) {
+        const inspected=s.inspected-trial.inspected, received=s.received-trial.received;
+        el('measured').textContent = inspected+' inspected / '+received+' received in '+duration.toFixed(1)+' s. Detector '+(inspected/duration).toFixed(2)+' FPS. '+(inspected/duration>=9?'9 FPS target met.':'Below 9 FPS.');
+        trial=null; el('measure').disabled=!s.fresh;
+      } else {
+        el('measured').textContent='Measuring · '+Math.floor(duration)+' / 30 s';
+      }
+    }
+    if (!adjusting && !updating) { el('score').value = s.threshold; el('value').value = s.threshold+'%'; }
+    el('score').disabled = el('reset').disabled = false;
+    if (!s.fresh) paintWaiting(s.camera === 'Streaming' ? 'Waiting for a fresh result' : s.camera);
+    el('summary').textContent = !s.fresh ? 'Waiting for a fresh inspection.' :
+      (s.alert ? s.boxes.length + (s.boxes.length === 1 ? ' pothole candidate' : ' pothole candidates') + ' in the latest inspection.' : 'Latest inspection found no candidate.');
+  } catch {
+    el('connection').textContent = 'Pi offline'; el('connection').classList.remove('online'); paintWaiting('Pi offline');
+    el('score').disabled = el('reset').disabled = el('measure').disabled = true;
+  }
+  setTimeout(refresh, 700);
+}
+async function setScore(value) {
+  updating = true;
+  try {
+    const r = await fetch('/api/settings', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({threshold:value})});
+    if (!r.ok) throw Error('Could not update score');
+    el('score').value=value; el('value').value=value+'%';
+  } catch(err) { el('error').textContent=err.message; }
+  finally { updating=false; adjusting=false; }
+}
+el('score').addEventListener('input',()=>{adjusting=true;el('value').value=el('score').value+'%';});
+el('score').addEventListener('change',()=>setScore(Number(el('score').value)));
+el('measure').addEventListener('click',async()=>{
+  el('measure').disabled=true; el('measured').hidden=false;
+  try {
+    const response=await fetch('/api/status',{cache:'no-store'}); if (!response.ok) throw Error();
+    const s=await response.json(); if (!s.fresh) throw Error();
+    trial=s; el('measured').textContent='Measuring · 0 / 30 s';
+  } catch { trial=null; el('measured').textContent='Waiting for a fresh camera frame.'; }
+});
+el('reset').addEventListener('click',()=>setScore(defaultScore));
+el('save').addEventListener('click',()=>canvas.toBlob(blob=>{
+  if (!blob) return; const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='pothole-'+lastId+'.jpg'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+},'image/jpeg',.92));
+view(); refresh();
+</script></body></html>

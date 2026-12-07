@@ -1,0 +1,31 @@
+{
+  "default": "detail",
+  "profiles": {
+    "compact": {
+      "width": 288,
+      "height": 160,
+      "top_crop": 0.25,
+      "rgb565": true,
+      "file": "compact.onnx",
+      "threshold": 0.31
+    },
+    "detail": {
+      "width": 384,
+      "height": 256,
+      "top_crop": 0.125,
+      "file": "detail.onnx",
+      "threshold": 0.39,
+      "verifier": "patch.onnx",
+      "verifier_weight": 0.5
+    },
+    "trained": {
+      "width": 384,
+      "height": 256,
+      "top_crop": 0.125,
+      "file": "trained.onnx",
+      "threshold": 0.5,
+      "verifier": "patch.onnx",
+      "verifier_weight": 0.5
+    }
+  }
+}
