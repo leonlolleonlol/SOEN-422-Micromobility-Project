@@ -1,6 +1,8 @@
 # SOEN-422-Project : Pothole Detection and Sensing System
 
-The complete code is in the [GitHub repository](https://github.com/leonlolleonlol/SOEN-422-Micromobility-Project). Demo footage is in the [project Wiki](https://github.com/leonlolleonlol/SOEN-422-Micromobility-Project/wiki).
+The complete code is in the [GitHub repository](https://github.com/leonlolleonlol/SOEN-422-Micromobility-Project).  
+Demo footage is in the [project Wiki](https://github.com/leonlolleonlol/SOEN-422-Micromobility-Project/wiki).  
+The live server is hosted on this [website](https://pothole-server-u98r.onrender.com/)
 
 ## Final implementation and device numbering
 
@@ -8,14 +10,14 @@ The complete code is in the [GitHub repository](https://github.com/leonlolleonlo
 | --- | --- | --- | --- |
 | `_FP_Device1` | ESP32-S3 camera board | Captures road images, serves the camera stream, and relays vision detections to the sensing TTGO over ESP-NOW. | [esp32s3CAM](./esp32s3CAM/) — 40282267 |
 | `_FP_Device2` | LilyGO T3 V1.6.1 rider display | Receives rider status and pothole warnings over ESP-NOW and shows them on its built-in OLED. | [handlebar](./handlebar/) — 40314332 |
-| `_FP_Device3` | Sensing TTGO ESP32 | Reads the TFmini-S LiDAR, MPU6050 IMU, and Neo-7M GPS. It combines range and vision evidence, communicates with the server, and sends alerts to Device 2. | [lidar-imu-gps](./lidar-imu-gps/) — 40249421 |
+| `_FP_Device3` | Sensing TTGO ESP32 | **Code located in attempt8 folder.** Reads the TFmini-S LiDAR, MPU6050 IMU, and Neo-7M GPS. It combines range and vision evidence, communicates with the server, and sends alerts to Device 2. | [lidar-imu-gps](./lidar-imu-gps/) — 40249421 |
 | `_FP_Device4` | Raspberry Pi 4 Model B (RoadPi) | Receives camera images, runs pothole inference, serves a local dashboard, and sends detections to the ESP32-S3 for relay. | [Rasperry Pi 4 model B](<./Rasperry Pi 4 model B/>) — 40282267 |
 
 The [sensing_sender](./sensing_sender/) prototype also runs on Device 3. The [Flask server and web map](./server/) support Device 3 but are not a fifth embedded device. Both folders belong to student 40314332.
 
 ### Codebase submission
 
-The submission export uses `<StudentID>_FP_Device<#>_<original filename>.txt`. It preserves the original folder structure and appends `.txt` without removing the existing extension. For example, `CameraWebServer.ino` becomes `40282267_FP_Device1_CameraWebServer.ino.txt`. The shared root README, LICENSE, and .gitignore use student ID 40282267 and `_FP_Device1`. Binary assets retain their original contents, and Git's internal metadata is excluded.
+The submission export uses `<StudentID>_FP_Device<#>_<original filename>.txt`. It preserves the original folder structure and appends `.txt` without removing the existing extension. For example, `CameraWebServer.ino` becomes `40282267_FP_Device1_CameraWebServer.ino.txt`. Binary assets retain their original contents, and Git's internal metadata is excluded.
 
 ## Original proposal
 
@@ -109,3 +111,33 @@ Complete testing, source code and the five-minute video by November 30 at 23:59.
 [2] M. Schrapel et al., “First Workshop on Connected Micromobility for Safe and Sustainable Communities,” AutomotiveUI Adjunct, 2024. doi:10.1145/3641308.3677395.
 
 [3] SOEN 422, F2026 Additional Component Inventory, Extra Components sheet. Requirements and dates follow Final Project Guidelines, Fall 2026, and the supplied project rubric.
+
+## External Tools
+
+### Development and firmware
+
+| Tool or library | Use in this project |
+| --- | --- |
+| [Arduino IDE](https://www.arduino.cc/en/software), [Arduino CLI](https://docs.arduino.cc/arduino-cli/), and [Espressif esptool](https://docs.espressif.com/projects/esptool/en/latest/esp32/) | Building, uploading, and debugging the ESP32 sketches. |
+| [Arduino-ESP32](https://github.com/espressif/arduino-esp32) and [ESP-IDF](https://github.com/espressif/esp-idf) | Firmware platform, including Wi-Fi, ESP-NOW, HTTP/HTTPS, UART, I²C (`Wire`), and FreeRTOS tasks and queues. |
+| [Espressif CameraWebServer example](https://github.com/espressif/arduino-esp32/tree/master/libraries/ESP32/examples/Camera/CameraWebServer) and [esp32-camera](https://github.com/espressif/esp32-camera) | The camera firmware adapts Espressif’s example for capture, streaming, and the embedded camera UI. See [`esp32s3CAM/`](./esp32s3CAM/). |
+| [Adafruit MPU6050](https://github.com/adafruit/Adafruit_MPU6050), [Unified Sensor](https://github.com/adafruit/Adafruit_Sensor), and [BusIO](https://github.com/adafruit/Adafruit_BusIO) | Reading the MPU6050 and supporting sensor and I²C access. |
+| [Adafruit GFX](https://github.com/adafruit/Adafruit-GFX-Library) and [Adafruit SSD1306](https://github.com/adafruit/Adafruit_SSD1306) | Rendering rider information on the LilyGO OLED. |
+| [TinyGPSPlus](https://github.com/mikalhart/TinyGPSPlus) | Parsing NMEA messages from the Neo-7M and the optional phone GPS source. |
+| [ArduinoJson](https://arduinojson.org/) v7 | Building JSON pothole reports and parsing hazard responses. |
+| [GPS 2 IP](https://apps.apple.com/app/gps-2-ip/id408625926) | Optional iPhone app that supplies NMEA location data over Wi-Fi. The default configuration uses the Neo-7M instead. |
+| [Git](https://git-scm.com/), [GitHub](https://github.com/), [Mermaid](https://mermaid.js.org/), and [OpenAI Codex](https://openai.com/codex/) | Version control and repository hosting, the README architecture diagram, and assistance with portions of the firmware and documentation. |
+
+### Computer vision and model sources
+
+- [OpenCV](https://opencv.org/) and [NumPy](https://numpy.org/) handle image processing and inference on the Raspberry Pi. OpenCV DNN loads the bundled [ONNX](https://onnx.ai/) models; ONNX Runtime is not required by the checked-in inference code.
+- [PyTorch](https://pytorch.org/) **2.7.1** is recorded as the exporter in the bundled ONNX model metadata. That metadata also records [ONNX Simplifier](https://github.com/onnxsim/onnxsim) for the compact, detail, and patch models. These are model-preparation tools, not Raspberry Pi runtime dependencies.
+- [Espressif ESP-NN](https://github.com/espressif/esp-nn) provides optimized neural-network kernels for the ESP32-S3. The adapted source and Apache 2.0 license are included in [`esp32s3CAM/src/esp_nn/`](./esp32s3CAM/src/esp_nn/).
+- The bundled models directory includes notices for [Espressif ESP-Detection](https://github.com/espressif/esp-detection) (AGPL v3) and [TorchVision](https://github.com/pytorch/vision) (BSD 3-Clause): [ESP-Detection notice](<./Rasperry Pi 4 model B/roadpi/models/LICENSE-ESP-Detection.txt>) and [TorchVision notice](<./Rasperry Pi 4 model B/roadpi/models/LICENSE-TorchVision.txt>). The repository does not document a complete training-dataset or upstream-checkpoint inventory for every bundled model.
+
+### Server, map, and online services
+
+- [Python](https://www.python.org/), [Flask](https://flask.palletsprojects.com/), and [Gunicorn](https://gunicorn.org/) support the hazard API. Its [requirements file](./server/requirements.txt) also pins Blinker, Click, ItsDangerous, Jinja2, MarkupSafe, and Werkzeug.
+- [Render](https://render.com/) hosts the deployed API. It uses [PostgreSQL](https://www.postgresql.org/) through [Psycopg](https://www.psycopg.org/), with [SQLite](https://www.sqlite.org/) as the local fallback.
+- [Leaflet](https://leafletjs.com/) **1.9.4**, loaded from [UNPKG](https://unpkg.com/), renders the web map. Map tiles and map data come from [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). See [`server/map.html`](./server/map.html).
+- The sensing TTGO synchronizes report timestamps using the [NTP Pool Project](https://www.ntppool.org/) and the [NIST Internet Time Service](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/internet-time-service-its).
