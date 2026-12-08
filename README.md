@@ -10,7 +10,7 @@ The live server is hosted on this [website](https://pothole-server-u98r.onrender
 | --- | --- | --- | --- |
 | `_FP_Device1` | ESP32-S3 camera board | Captures road images, serves the camera stream, and relays vision detections to the sensing TTGO over ESP-NOW. | [esp32s3CAM](./esp32s3CAM/) — 40282267 |
 | `_FP_Device2` | LilyGO T3 V1.6.1 rider display | Receives rider status and pothole warnings over ESP-NOW and shows them on its built-in OLED. | [handlebar](./handlebar/) — 40314332 |
-| `_FP_Device3` | Sensing TTGO ESP32 | Reads the TFmini-S LiDAR, MPU6050 IMU, and Neo-7M GPS. It combines range and vision evidence, communicates with the server, and sends alerts to Device 2. | [lidar-imu-gps](./lidar-imu-gps/) — 40249421 |
+| `_FP_Device3` | Sensing TTGO ESP32 | **Code located in attempt8 folder.** Reads the TFmini-S LiDAR, MPU6050 IMU, and Neo-7M GPS. It combines range and vision evidence, communicates with the server, and sends alerts to Device 2. | [lidar-imu-gps](./lidar-imu-gps/) — 40249421 |
 | `_FP_Device4` | Raspberry Pi 4 Model B (RoadPi) | Receives camera images, runs pothole inference, serves a local dashboard, and sends detections to the ESP32-S3 for relay. | [Rasperry Pi 4 model B](<./Rasperry Pi 4 model B/>) — 40282267 |
 
 The [sensing_sender](./sensing_sender/) prototype also runs on Device 3. The [Flask server and web map](./server/) support Device 3 but are not a fifth embedded device. Both folders belong to student 40314332.
