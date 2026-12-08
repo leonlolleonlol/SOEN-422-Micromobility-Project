@@ -43,19 +43,22 @@ The server returns acknowledgements and nearby corroborated hazards to the sensi
 
 ```mermaid
 flowchart TB
-    vision["ESP32-CAM vision node"]
+    vision["ESP32-S3 CAM"]
+    roadpi["Raspberry Pi 4 Model B (RoadPi)"]
     lidar["TFMINI LiDAR"]
     gps["NEO-7M GPS receiver"]
-    motion["LSM303 motion sensor optional"]
+    imu["MPU6050 IMU"]
     sensing["TTGO sensing node"]
     server["Internet server"]
-    rider["TTGO rider interface with OLED and buzzer"]
+    rider["TTGO LilyGO rider display (OLED)"]
     webmap["Leaflet web map"]
 
-    vision -->|"ESP-NOW candidates"| sensing
+    vision -->|"LAN: video stream"| roadpi
+    roadpi -->|"LAN: vision detections"| vision
+    vision -->|"ESP-NOW vision detections"| sensing
     lidar -->|"UART range samples"| sensing
     gps -->|"UART position and time"| sensing
-    motion -.->|"Optional I2C motion data"| sensing
+    imu -->|"I2C motion data"| sensing
     sensing -->|"Wi-Fi hotspot and HTTPS reports"| server
     server -->|"Acknowledgements and nearby hazards"| sensing
     sensing -->|"ESP-NOW warnings and status"| rider
