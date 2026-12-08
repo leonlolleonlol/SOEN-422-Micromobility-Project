@@ -1,5 +1,24 @@
 # SOEN-422-Project : Pothole Detection and Sensing System
 
+The complete code is in the [GitHub repository](https://github.com/leonlolleonlol/SOEN-422-Micromobility-Project). Demo footage is in the [project Wiki](https://github.com/leonlolleonlol/SOEN-422-Micromobility-Project/wiki).
+
+## Final implementation and device numbering
+
+| Submission tag | Embedded device | Role | Source folder and student ID |
+| --- | --- | --- | --- |
+| `_FP_Device1` | ESP32-S3 camera board | Captures road images, serves the camera stream, and relays vision detections to the sensing TTGO over ESP-NOW. | [esp32s3CAM](./esp32s3CAM/) — 40282267 |
+| `_FP_Device2` | LilyGO T3 V1.6.1 rider display | Receives rider status and pothole warnings over ESP-NOW and shows them on its built-in OLED. | [handlebar](./handlebar/) — 40314332 |
+| `_FP_Device3` | Sensing TTGO ESP32 | Reads the TFmini-S LiDAR, MPU6050 IMU, and Neo-7M GPS. It combines range and vision evidence, communicates with the server, and sends alerts to Device 2. | [lidar-imu-gps](./lidar-imu-gps/) — 40249421 |
+| `_FP_Device4` | Raspberry Pi 4 Model B (RoadPi) | Receives camera images, runs pothole inference, serves a local dashboard, and sends detections to the ESP32-S3 for relay. | [Rasperry Pi 4 model B](<./Rasperry Pi 4 model B/>) — 40282267 |
+
+The [sensing_sender](./sensing_sender/) prototype also runs on Device 3. The [Flask server and web map](./server/) support Device 3 but are not a fifth embedded device. Both folders belong to student 40314332.
+
+### Codebase submission
+
+The submission export uses `<StudentID>_FP_Device<#>_<original filename>.txt`. It preserves the original folder structure and appends `.txt` without removing the existing extension. For example, `CameraWebServer.ino` becomes `40282267_FP_Device1_CameraWebServer.ino.txt`. The shared root README, LICENSE, and .gitignore use student ID 40282267 and `_FP_Device1`. Binary assets retain their original contents, and Git's internal metadata is excluded.
+
+## Original proposal
+
 **SOEN 422 Final Project Proposal Fall 2026**
 
 Prepared by Leon Kojakian, Viktor Dimitrov, and Basma Ennajimi
