@@ -15,7 +15,7 @@ The [sensing_sender](./sensing_sender/) prototype also runs on Device 3. The [Fl
 
 ### Codebase submission
 
-The submission export uses `<StudentID>_FP_Device<#>_<original filename>.txt`. It preserves the original folder structure and appends `.txt` without removing the existing extension. For example, `CameraWebServer.ino` becomes `40282267_FP_Device1_CameraWebServer.ino.txt`. The shared root README, LICENSE, and .gitignore use student ID 40282267 and `_FP_Device1`. Binary assets retain their original contents, and Git's internal metadata is excluded.
+The submission export uses `<StudentID>_FP_Device<#>_<original filename>.txt`. It preserves the original folder structure and appends `.txt` without removing the existing extension. For example, `CameraWebServer.ino` becomes `40282267_FP_Device1_CameraWebServer.ino.txt`. Binary assets retain their original contents, and Git's internal metadata is excluded.
 
 ## Original proposal
 
