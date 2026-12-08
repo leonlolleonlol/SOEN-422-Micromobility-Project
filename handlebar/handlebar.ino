@@ -5,6 +5,7 @@
 #include <Adafruit_SSD1306.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <stddef.h>
 
 // LILYGO T3 V1.6.1: the OLED uses I2C and has no GPIO reset pin.
 const char* WIFI_NAME = "Leon";
@@ -22,8 +23,24 @@ typedef struct __attribute__((packed)) {
   uint8_t wifi_ok;      // 1 = the sensing board is connected to Wi-Fi
   uint8_t gps_ok;       // 1 = GPS fix
   uint8_t queued;       // reports waiting to be sent
+  uint8_t satellites;   // satellites used by the GPS receiver
+  int32_t lat_e6;       // millionths of a degree, valid when gps_ok is set
+  int32_t lon_e6;
 } RiderMsg;
-static_assert(sizeof(RiderMsg) == 6, "RiderMsg must match the sensing TTGO");
+constexpr size_t LEGACY_RIDER_MSG_SIZE = offsetof(RiderMsg, satellites);
+constexpr uint8_t SATELLITES_NOT_REPORTED = UINT8_MAX;
+static_assert(LEGACY_RIDER_MSG_SIZE == 6 && sizeof(RiderMsg) == 15,
+              "RiderMsg must match the sensing TTGO");
+
+// Immediate detection event from the sensing TTGO, independent of GPS or HTTPS.
+enum class RiderEvidence : uint8_t { None = 0, Range, Vision, Both };
+constexpr uint8_t RIDER_DETECTION_TAG = 0xD1;
+constexpr unsigned long DETECTION_DISPLAY_MS = 1000;
+struct RiderDetectionMsg {
+  uint8_t tag;
+  RiderEvidence evidence;
+};
+static_assert(sizeof(RiderDetectionMsg) == 2, "RiderDetectionMsg must match the sensing TTGO");
 
 struct RiderUpdate {
   RiderMsg message;
@@ -31,17 +48,28 @@ struct RiderUpdate {
 };
 
 QueueHandle_t riderUpdates = nullptr;
+QueueHandle_t riderDetections = nullptr;
 RiderMsg lastMsg = {};
 unsigned long lastMsgTime = 0;
 unsigned long lastDraw = 0;
+unsigned long alertStartedAt = 0;
+RiderEvidence alertEvidence = RiderEvidence::None;
 bool haveRiderMsg = false;
 bool displayReady = false;
 
-// The Wi-Fi task publishes the newest packet; only loop() reads the display state.
+// Keep detections in their own mailbox so a status update cannot overwrite an alert.
 void onDataRecv(const esp_now_recv_info_t *, const uint8_t *data, int len) {
-  if (len == sizeof(RiderMsg)) {
-    RiderUpdate update;
-    memcpy(&update.message, data, sizeof(RiderMsg));
+  if (len == sizeof(RiderDetectionMsg)) {
+    RiderDetectionMsg event;
+    memcpy(&event, data, sizeof(event));
+    if (event.tag == RIDER_DETECTION_TAG &&
+        event.evidence >= RiderEvidence::Range && event.evidence <= RiderEvidence::Both) {
+      xQueueOverwrite(riderDetections, &event.evidence);
+    }
+  } else if (len == sizeof(RiderMsg) || len == LEGACY_RIDER_MSG_SIZE) {
+    RiderUpdate update = {};
+    update.message.satellites = SATELLITES_NOT_REPORTED;
+    memcpy(&update.message, data, len);
     update.receivedAt = millis();
     xQueueOverwrite(riderUpdates, &update);
   }
@@ -70,7 +98,13 @@ void drawScreen() {
   display.setTextColor(SSD1306_WHITE);
   display.setCursor(0, 0);
 
-  if (!linkOk) {
+  if (alertEvidence != RiderEvidence::None) {
+    display.setTextSize(2);
+    display.println("POTHOLE!");
+    if (alertEvidence == RiderEvidence::Both) display.println("BOTH");
+    else if (alertEvidence == RiderEvidence::Vision) display.println("VISION");
+    else display.println("RANGE");
+  } else if (!linkOk) {
     display.setTextSize(1);
     if (WiFi.status() == WL_CONNECTED) {
       display.println("No link to");
@@ -90,11 +124,24 @@ void drawScreen() {
       display.println("Hazard");
       display.println("data N/A");
     }
+  }
+
+  if (linkOk) {
     display.setTextSize(1);
-    display.println();
-    display.println(String("WiFi: ") + (lastMsg.wifi_ok ? "OK" : "OFF") +
-                    "  GPS: " + (lastMsg.gps_ok ? "OK" : "LOST"));
-    display.println("Waiting reports: " + String(lastMsg.queued));
+    display.setCursor(0, 32);
+    display.print(lastMsg.wifi_ok ? "WiFi: OK" : "WiFi: OFF");
+    display.print(lastMsg.gps_ok ? "  GPS OK " : "  GPS L ");
+    const bool hasGpsDetails = lastMsg.satellites != SATELLITES_NOT_REPORTED;
+    if (hasGpsDetails) display.println(lastMsg.satellites);
+    else display.println("--");
+    display.print("Waiting reports: ");
+    display.println(lastMsg.queued);
+    if (hasGpsDetails && lastMsg.gps_ok) {
+      display.print("Lat: ");
+      display.println(lastMsg.lat_e6 / 1000000.0, 6);
+      display.print("Lon: ");
+      display.println(lastMsg.lon_e6 / 1000000.0, 6);
+    }
   }
   display.display();
 }
@@ -104,8 +151,9 @@ void setup() {
   displayReady = initDisplay();
   if (displayReady) drawScreen();
   riderUpdates = xQueueCreate(1, sizeof(RiderUpdate));
-  if (!riderUpdates) {
-    Serial.println("Could not allocate rider message queue");
+  riderDetections = xQueueCreate(1, sizeof(RiderEvidence));
+  if (!riderUpdates || !riderDetections) {
+    Serial.println("Could not allocate rider message queues");
     return;
   }
 
@@ -143,7 +191,19 @@ void loop() {
   }
   wasConnected = connected;
 
-  if (displayReady && millis() - lastDraw > 200) {
+  const unsigned long now = millis();
+  const bool alertExpired = alertEvidence != RiderEvidence::None &&
+                            now - alertStartedAt >= DETECTION_DISPLAY_MS;
+  if (alertExpired) alertEvidence = RiderEvidence::None;
+
+  RiderEvidence evidence;
+  const bool detectionReceived = riderDetections && xQueueReceive(riderDetections, &evidence, 0) == pdTRUE;
+  if (detectionReceived) {
+    alertEvidence = evidence;
+    alertStartedAt = now;
+  }
+
+  if (displayReady && (detectionReceived || alertExpired || now - lastDraw > 200)) {
     drawScreen();
     lastDraw = millis();
   }

@@ -14,6 +14,15 @@ typedef struct {
 GpsSample gpsHist[GPS_HIST];
 uint8_t gpsHead = 0, gpsCount = 0;
 
+constexpr uint8_t GPS_MIN_SATELLITES = 3;
+const uint32_t GPS_MAX_AGE_MS = 3000;
+
+// GGA reports the satellite count even when the position is not usable.
+uint8_t currentSatelliteCount(TinyGPSPlus &receiver) {
+  if (!receiver.satellites.isValid() || receiver.satellites.age() > GPS_MAX_AGE_MS) return 0;
+  return static_cast<uint8_t>(receiver.satellites.value());
+}
+
 // Every loop pass: feed bytes to the parser; store a sample when a new fix arrives
 void updateGps() {
   while (Serial1.available()) gps.encode(Serial1.read());
@@ -23,10 +32,12 @@ void updateGps() {
     s.ms       = millis();
     s.lat      = gps.location.lat();
     s.lon      = gps.location.lng();
-    s.sats     = gps.satellites.value();
+    s.sats     = currentSatelliteCount(gps);
     s.hdop     = gps.hdop.hdop();
     s.speedMps = gps.speed.mps();
-    s.valid    = gps.location.isValid() && s.sats >= 4 && s.hdop < 5.0;
+    // The Neo-7M computes the position; a valid 2D fix is enough for mapping.
+    s.valid    = gps.location.isValid() && s.sats >= GPS_MIN_SATELLITES &&
+                 gps.hdop.isValid() && gps.hdop.age() <= GPS_MAX_AGE_MS && s.hdop < 5.0;
     gpsHead = (gpsHead + 1) % GPS_HIST;
     if (gpsCount < GPS_HIST) gpsCount++;
   }
@@ -45,8 +56,6 @@ void updateGps() {
 //   *out = gpsHist[best];
 //   return true;
 // }
-const uint32_t GPS_MAX_AGE_MS = 3000;
-
 bool gpsAt(uint32_t ms, GpsSample *out) {
   if (gpsCount == 0) return false;
   int best = -1;
@@ -59,4 +68,34 @@ bool gpsAt(uint32_t ms, GpsSample *out) {
   if (bestDiff > GPS_MAX_AGE_MS) return false; // GPS stopped: don't reuse an old position
   *out = gpsHist[best];
   return true;
+}
+
+// Report UART activity separately from satellite reception and fix quality.
+void logGpsStatus() {
+  static uint32_t lastLog = 0;
+  static uint32_t lastBytes = 0;
+  static uint32_t lastSentences = 0;
+  const uint32_t now = millis();
+  if (now - lastLog < 5000) return;
+
+  const uint32_t bytes = gps.charsProcessed();
+  const uint32_t sentences = gps.passedChecksum();
+  Serial.printf("[GPS] last %lu ms: UART bytes=%lu, valid NMEA=%lu",
+                static_cast<unsigned long>(now - lastLog),
+                static_cast<unsigned long>(bytes - lastBytes),
+                static_cast<unsigned long>(sentences - lastSentences));
+  lastLog = now;
+  lastBytes = bytes;
+  lastSentences = sentences;
+
+  if (gps.satellites.isValid() && gps.satellites.age() <= GPS_MAX_AGE_MS) {
+    Serial.printf(", satellites used=%u", static_cast<unsigned>(currentSatelliteCount(gps)));
+    if (gps.hdop.isValid() && gps.hdop.age() <= GPS_MAX_AGE_MS) {
+      Serial.printf(", HDOP=%.1f", gps.hdop.hdop());
+    }
+  } else {
+    Serial.print(", no fresh GGA");
+  }
+  GpsSample fix;
+  Serial.println(gpsAt(now, &fix) && fix.valid ? ", fix=usable" : ", fix=unavailable");
 }

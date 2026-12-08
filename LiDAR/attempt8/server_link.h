@@ -2,9 +2,9 @@
 // Sends pothole reports from the ESP32-TTGO to the server, and passes nearby confirmed
 // potholes to the handlebar board. Adapted from the team's sensing_sender.ino.
 //
-// All network work (Wi-Fi, HTTPS, ESP-NOW to the handlebar) runs in its own FreeRTOS task on
-// core 0, so a slow HTTPS request never blocks the LiDAR/IMU/camera code in loop() (core 1).
-// loop() only builds the JSON and drops it in a queue: report_pothole() returns immediately.
+// HTTPS runs in a FreeRTOS task on core 0, so it cannot stall sensing or the
+// periodic ESP-NOW rider updates in loop() (core 1).
+// report_pothole() builds the JSON and drops it in a queue without waiting.
 // When the server acknowledges a report, the network task puts it in ackQueue; loop() checks it
 // with server_report_acked() (never blocks) and beeps the buzzer.
 //
@@ -32,7 +32,7 @@ uint8_t handlebarAddress[] = {0x90, 0x15, 0x06, 0xD8, 0xC2, 0x2C};
 
 const uint32_t SEND_RETRY_MS     = 2000;   // retry an unacknowledged report every 2 s
 const uint32_t HAZARD_CHECK_MS   = 5000;   // ask the server for nearby potholes every 5 s
-const uint32_t HANDLEBAR_MSG_MS  = 1000;   // update the handlebar board every 1 s
+const uint32_t HANDLEBAR_MSG_MS  = 500;    // send fresh rider status twice per second
 const int      REPORT_QUEUE_SIZE = 20;     // reports kept while offline
 const int      ACK_QUEUE_SIZE    = 10;     // acknowledgements waiting for loop()
 const uint8_t  MAX_SEND_ATTEMPTS = 5;      // give up on a report the server keeps rejecting
@@ -51,7 +51,20 @@ typedef struct __attribute__((packed)) {
   uint8_t  wifi_ok;      // 1 = connected
   uint8_t  gps_ok;       // 1 = GPS fix
   uint8_t  queued;       // reports waiting to be sent
+  uint8_t  satellites;   // satellites used, even if the fix is rejected
+  int32_t  lat_e6;       // latitude in millionths of a degree, valid when gps_ok is set
+  int32_t  lon_e6;       // longitude in millionths of a degree
 } RiderMsg;
+static_assert(sizeof(RiderMsg) == 15, "RiderMsg must match the handlebar receiver");
+
+// Immediate detection event, separate from the periodic server-hazard status.
+enum class RiderEvidence : uint8_t { None = 0, Range, Vision, Both };
+constexpr uint8_t RIDER_DETECTION_TAG = 0xD1;
+struct RiderDetectionMsg {
+  uint8_t tag;
+  RiderEvidence evidence;
+};
+static_assert(sizeof(RiderDetectionMsg) == 2, "RiderDetectionMsg must match the handlebar receiver");
 
 // ------------------------------------------------------------ shared state ------------------------------------------------------------
 static QueueHandle_t reportQueue = nullptr;   // loop() -> network task: reports to send
@@ -64,7 +77,8 @@ static portMUX_TYPE posMux = portMUX_INITIALIZER_UNLOCKED;
 static double curLat = 0, curLon = 0;
 static bool   curGpsOk = false;
 
-static volatile int  nearestHazardM = -1;   // -1 = no confirmed pothole nearby
+static int nearestHazardM = -1;             // protected by posMux
+static bool handlebarReady = false;         // written in setup(), used in loop()
 static volatile bool timeSynced = false;
 
 const char* WIFI_NAME = "Leon";
@@ -115,6 +129,39 @@ void server_update_position() {
   portENTER_CRITICAL(&posMux);
   curLat = lat; curLon = lon; curGpsOk = ok || USE_FAKE_GPS;
   portEXIT_CRITICAL(&posMux);
+}
+
+// Send separately from the HTTPS task so GPS updates continue during slow requests.
+void server_update_handlebar(TinyGPSPlus *gpsSource) {
+  static uint32_t lastRider = 0;
+  const uint32_t now = millis();
+  if (!handlebarReady || now - lastRider < HANDLEBAR_MSG_MS) return;
+  lastRider = now;
+
+  portENTER_CRITICAL(&posMux);
+  const int hazardM = nearestHazardM;
+  portEXIT_CRITICAL(&posMux);
+
+  // The position fields are written by this same loop, never by the network task.
+  RiderMsg m = {};
+  m.msg_type = hazardM >= 0 ? 1 : 0;
+  m.distance_m = hazardM >= 0 ? hazardM : 0;
+  m.wifi_ok = WiFi.status() == WL_CONNECTED;
+  m.gps_ok = curGpsOk;
+  m.queued = reportQueue ? uxQueueMessagesWaiting(reportQueue) : 0;
+  m.satellites = gpsSource ? currentSatelliteCount(*gpsSource) : 0;
+  if (m.gps_ok) {
+    m.lat_e6 = static_cast<int32_t>(lround(curLat * 1000000.0));
+    m.lon_e6 = static_cast<int32_t>(lround(curLon * 1000000.0));
+  }
+  esp_now_send(handlebarAddress, reinterpret_cast<const uint8_t *>(&m), sizeof(m));
+}
+
+// Called on local detection, before waiting for fusion or a server acknowledgment.
+void notifyRiderDetection(RiderEvidence evidence) {
+  if (!handlebarReady) return;
+  const RiderDetectionMsg alert = {RIDER_DETECTION_TAG, evidence};
+  esp_now_send(handlebarAddress, reinterpret_cast<const uint8_t *>(&alert), sizeof(alert));
 }
 
 // Builds the JSON report and queues it for sending. Never blocks.
@@ -227,28 +274,19 @@ static void checkNearbyHazards(double lat, double lon) {
         int d = (int)distanceM(lat, lon, h["lat"].as<double>(), h["lon"].as<double>());
         if (best < 0 || d < best) best = d;
       }
+      portENTER_CRITICAL(&posMux);
       nearestHazardM = best;
+      portEXIT_CRITICAL(&posMux);
     }
   }
   http.end();
-}
-
-static void sendToHandlebar(bool gpsOk) {
-  RiderMsg m;
-  int hz = nearestHazardM;
-  m.msg_type   = hz >= 0 ? 1 : 0;
-  m.distance_m = hz >= 0 ? hz : 0;
-  m.wifi_ok    = WiFi.status() == WL_CONNECTED ? 1 : 0;
-  m.gps_ok     = gpsOk ? 1 : 0;
-  m.queued     = (uint8_t)uxQueueMessagesWaiting(reportQueue);
-  esp_now_send(handlebarAddress, (uint8_t *)&m, sizeof(m));
 }
 
 static void networkTask(void *arg) {
   ReportMsg current;
   bool haveCurrent = false;          // a report taken from the queue, not yet acknowledged
   uint8_t attempts = 0;              // failed attempts for the current report
-  uint32_t lastSendTry = 0, lastHazard = 0, lastRider = 0;
+  uint32_t lastSendTry = 0, lastHazard = 0;
   bool wasConnected = false;
 
   for (;;) {
@@ -299,12 +337,6 @@ static void networkTask(void *arg) {
       checkNearbyHazards(lat, lon);
     }
 
-    // 3. update the handlebar board
-    if (now - lastRider >= HANDLEBAR_MSG_MS) {
-      lastRider = now;
-      sendToHandlebar(gpsOk);
-    }
-
     vTaskDelay(pdMS_TO_TICKS(20));   // let other tasks run
   }
 }
@@ -334,6 +366,7 @@ void server_add_handlebar_peer() {
   memcpy(peer.peer_addr, handlebarAddress, 6);
   peer.channel = 0;          // 0 = same channel as the hotspot
   peer.encrypt = false;
-  if (esp_now_add_peer(&peer) != ESP_OK) Serial.println("Failed to add handlebar board");
+  handlebarReady = esp_now_add_peer(&peer) == ESP_OK;
+  if (!handlebarReady) Serial.println("Failed to add handlebar board");
   else Serial.println("Handlebar board added");
 }

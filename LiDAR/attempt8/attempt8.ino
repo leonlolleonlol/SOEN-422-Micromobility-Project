@@ -290,7 +290,8 @@ void dataOnReceive(const esp_now_recv_info_t *, const uint8_t *incomingData, int
 // --------------------------------------------------------- Camera / fusion functions --------------------------------------------------------------
 // Adds a camera detection: merges it into an existing record if it's the same pothole,
 // otherwise starts a new record.
-PendingCamera *addCameraDetection(uint32_t captureMs, const CameraMsg &cam) {
+PendingCamera *addCameraDetection(uint32_t captureMs, const CameraMsg &cam, bool &newRecord) {
+  newRecord = false;
   // Same pothole? -> a frame captured within CAMERA_MERGE_MS of an active record
   for (int k = 0; k < PENDING_MAX; k++) {
     PendingCamera &p = pending[k];
@@ -311,6 +312,7 @@ PendingCamera *addCameraDetection(uint32_t captureMs, const CameraMsg &cam) {
   for (int k = 0; k < PENDING_MAX; k++) {
     if (!pending[k].active) {
       pending[k] = {captureMs, captureMs, cam.confidence, cam.frame_id, 1, true, false};
+      newRecord = true;
       Serial.printf("Camera: new pothole record (slot %d, conf %.2f)\n", k, cam.confidence);
       return &pending[k];
     }
@@ -363,6 +365,7 @@ void matchRecentLidar(PendingCamera &camera, uint32_t captureMs, uint32_t now) {
     }
   }
   if (match) {
+    notifyRiderDetection(RiderEvidence::Both);
     Serial.printf("Pothole: evidence \"both\" - late camera (LiDAR rise %d cm, camera conf %.2f, pitch %+.1f deg)\n",
                   match->riseCm, camera.maxConf, match->pitchChange);
     report_pothole("both", match->timeMs, true, match->riseCm, match->lidarConf, true, camera.maxConf);
@@ -388,7 +391,7 @@ void expireRecentLidar(uint32_t now) {
 void updateBuzzer() {
   uint32_t ackedEventMs;
   if (server_report_acked(&ackedEventMs)) {
-    Serial.printf("Beep: server confirmed the pothole (%lu ms after detection)\n",
+    Serial.printf("Beep: server acknowledged the report (%lu ms after detection)\n",
                   static_cast<unsigned long>(millis() - ackedEventMs));
     tone(buzzerPin, 1000);
     buzzing = true;
@@ -467,8 +470,12 @@ void setup() {
 void loop() {
   if (FAKE_GPS)       updateFakeGps();   // indoor: same position every time
   else if (PHONE_GPS) updatePhoneGps();  // phone over Wi-Fi
-  else                updateGps();       // outdoor: real Neo-7M
+  else {
+    updateGps();                         // outdoor: real Neo-7M
+    logGpsStatus();
+  }
   server_update_position();              // share the current position with the network task
+  server_update_handlebar(FAKE_GPS ? nullptr : (PHONE_GPS ? &phoneParser : &gps));
   updatePitch();                         // keep the pitch angle current, every pass
 
   // ---- camera results received over ESP-NOW ----
@@ -490,8 +497,10 @@ void loop() {
     }
     if (cam.confidence < CAMERA_MIN_CONF) continue;
     const uint32_t captureMs = sample.receivedMs - cam.age_ms; // capture time on the TTGO clock
-    if (PendingCamera *p = addCameraDetection(captureMs, cam)) {
+    bool newRecord;
+    if (PendingCamera *p = addCameraDetection(captureMs, cam, newRecord)) {
       matchRecentLidar(*p, captureMs, now);
+      if (newRecord && !p->matched) notifyRiderDetection(RiderEvidence::Vision);
     }
   }
 
@@ -540,6 +549,7 @@ void loop() {
           float lConf = lidarConfidence(strength);
 
           int m = findCameraMatch(eventMs);
+          notifyRiderDetection(m >= 0 ? RiderEvidence::Both : RiderEvidence::Range);
           if (m >= 0) {
             // camera already saw it -> report "both" now
             Serial.printf("Pothole: evidence \"both\" (LiDAR rise %d cm, camera %lu frames, conf %.2f, pitch %+.1f deg)\n",
